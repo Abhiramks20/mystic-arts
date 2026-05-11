@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sorcerer">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#08040a" />
+  <title>MYSTIC // AR Hand-Tracking Sorcery</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Mono:wght@400;700&family=Rajdhani:wght@400;500;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Webcam feed (mirrored, dimmed) -->
+  <video id="video" playsinline autoplay muted></video>
+
+  <!-- Background canvas: matrix rain + ambient -->
+  <canvas id="bg-canvas"></canvas>
+
+  <!-- Effects canvas: hand trails, shockwaves, shields, lightning -->
+  <canvas id="fx-canvas"></canvas>
+
+  <!-- Cinematic overlays -->
+  <div class="vignette" aria-hidden="true"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <!-- Top: Logo -->
+  <div class="logo">
+    <span class="logo-glyph">⌬</span>
+    <span class="logo-text">M Y S T I C<span class="logo-sub">AR · SORCERY · v1.0</span></span>
+  </div>
+
+  <!-- Top-Left: HUD -->
+  <aside class="hud hud-tl glass" aria-label="Telemetry HUD">
+    <div class="hud-header">
+      <span class="hud-dot"></span>
+      <span class="hud-title">SYS // TELEMETRY</span>
+    </div>
+    <div class="hud-row"><span class="hud-key">FPS</span><span class="hud-val" id="fps">--</span></div>
+    <div class="hud-row"><span class="hud-key">HANDS</span><span class="hud-val" id="hands-count">0</span></div>
+    <div class="hud-row"><span class="hud-key">L · GESTURE</span><span class="hud-val" id="gesture-l">—</span></div>
+    <div class="hud-row"><span class="hud-key">R · GESTURE</span><span class="hud-val" id="gesture-r">—</span></div>
+    <div class="hud-row hud-status"><span class="hud-key">STATUS</span><span class="hud-val" id="status">STANDBY</span></div>
+  </aside>
+
+  <!-- Top-Right: Theme Switcher -->
+  <aside class="theme-switcher glass" aria-label="Theme selector">
+    <div class="ts-label">PALETTE</div>
+    <div class="ts-buttons" role="tablist">
+      <button class="theme-btn active" data-theme="sorcerer" role="tab" aria-selected="true"><i class="swatch s-sorcerer"></i><span>SORCERER</span></button>
+      <button class="theme-btn" data-theme="cyberpunk" role="tab" aria-selected="false"><i class="swatch s-cyberpunk"></i><span>CYBER</span></button>
+      <button class="theme-btn" data-theme="rainbow" role="tab" aria-selected="false"><i class="swatch s-rainbow"></i><span>PRISM</span></button>
+      <button class="theme-btn" data-theme="galaxy" role="tab" aria-selected="false"><i class="swatch s-galaxy"></i><span>GALAXY</span></button>
+      <button class="theme-btn" data-theme="lava" role="tab" aria-selected="false"><i class="swatch s-lava"></i><span>LAVA</span></button>
+      <button class="theme-btn" data-theme="ocean" role="tab" aria-selected="false"><i class="swatch s-ocean"></i><span>OCEAN</span></button>
+    </div>
+  </aside>
+
+  <!-- Bottom: Gesture Legend -->
+  <div class="bottom-bar glass" aria-label="Gesture legend">
+    <div class="bb-item"><span class="bb-icon">✦</span><span class="bb-key">PINCH</span><span class="bb-val">SHOCKWAVE</span></div>
+    <div class="bb-item"><span class="bb-icon">⌬</span><span class="bb-key">OPEN PALM</span><span class="bb-val">SHIELD</span></div>
+    <div class="bb-item"><span class="bb-icon">⚡</span><span class="bb-key">DUAL HANDS</span><span class="bb-val">LIGHTNING</span></div>
+    <div class="bb-item"><span class="bb-icon">●</span><span class="bb-key">FIST</span><span class="bb-val">CHARGE</span></div>
+    <div class="bb-item"><span class="bb-icon">✌</span><span class="bb-key">PEACE</span><span class="bb-val">SPARKLE</span></div>
+  </div>
+
+  <!-- Floating controls -->
+  <button id="mute-btn" class="icon-btn glass" title="Mute / Unmute" aria-label="Mute">
+    <span class="ic-on">♪</span>
+    <span class="ic-off">⨯</span>
+  </button>
+  <button id="fs-btn" class="icon-btn glass icon-btn-fs" title="Fullscreen" aria-label="Fullscreen">
+    <span>⛶</span>
+  </button>
+  <button id="matrix-btn" class="icon-btn glass icon-btn-mx" title="Toggle Matrix Rain" aria-label="Toggle Matrix Rain">
+    <span class="ic-on">▦</span>
+    <span class="ic-off">▦</span>
+  </button>
+
+  <!-- Start overlay -->
+  <div id="start-overlay" class="start-overlay">
+    <div class="portal-bg"></div>
+    <div class="start-card glass">
+      <div class="rune-rings" aria-hidden="true">
+        <div class="ring ring-1"></div>
+        <div class="ring ring-2"></div>
+        <div class="ring ring-3"></div>
+        <div class="ring-core"></div>
+      </div>
+      <h1 class="start-title">MYSTIC</h1>
+      <p class="start-sub">Real-time AR Hand-Tracking Sorcery</p>
+      <ul class="start-list">
+        <li><span class="dot"></span>Webcam access required</li>
+        <li><span class="dot"></span>Sound on by default — toggle anytime</li>
+        <li><span class="dot"></span>Use both hands to summon lightning</li>
+      </ul>
+      <button id="start-btn" class="start-btn">
+        <span class="sb-glyph">⌬</span>
+        <span class="sb-text">INITIATE SORCERY</span>
+        <span class="sb-glow"></span>
+      </button>
+      <div class="start-foot">Best on Chrome / Edge · Allow camera when prompted</div>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading" class="loading hidden">
+    <div class="loader">
+      <div class="loader-ring"></div>
+      <div class="loader-ring"></div>
+      <div class="loader-ring"></div>
+    </div>
+    <div class="loading-text">Calibrating mystic arts<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+  </div>
+
+  <!-- Error toast -->
+  <div id="error-toast" class="error-toast hidden">
+    <div class="et-title">⚠ ERROR</div>
+    <div class="et-msg" id="error-msg">Camera unavailable.</div>
+  </div>
+
+  <!-- MediaPipe Hands (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="script.js"></script>
+</body>
+</html>
