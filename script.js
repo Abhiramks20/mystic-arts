@@ -992,7 +992,12 @@
       return true;
     } catch (err) {
       console.error('Camera error:', err);
-      showError('Camera unavailable: ' + (err && err.message ? err.message : err));
+      const reason = err && err.name === 'NotAllowedError'
+        ? 'Permission denied — please allow camera access.'
+        : err && err.name === 'NotFoundError'
+          ? 'No camera detected.'
+          : 'Unable to access camera.';
+      showError(reason);
       statusEl.textContent = 'NO-CAM';
       return false;
     }
@@ -1005,7 +1010,7 @@
       return null;
     }
     const h = new Hands({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
     });
     h.setOptions({
       maxNumHands: 2,
