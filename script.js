@@ -127,22 +127,36 @@
     init() {
       if (this.ctx) return;
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = 0.45;
-      // soft compressor to glue effects
-      this.bus = this.ctx.createDynamicsCompressor();
-      this.bus.threshold.value = -18;
-      this.bus.knee.value = 12;
-      this.bus.ratio.value = 4;
-      this.bus.attack.value = 0.005;
-      this.bus.release.value = 0.12;
-      this.master.connect(this.bus).connect(this.ctx.destination);
-      this.enabled = true;
+      if (!AC) {
+        console.warn('Web Audio API not supported in this browser');
+        return;
+      }
+      try {
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.45;
+        // soft compressor to glue effects
+        this.bus = this.ctx.createDynamicsCompressor();
+        this.bus.threshold.value = -18;
+        this.bus.knee.value = 12;
+        this.bus.ratio.value = 4;
+        this.bus.attack.value = 0.005;
+        this.bus.release.value = 0.12;
+        this.master.connect(this.bus).connect(this.ctx.destination);
+        this.enabled = true;
+      } catch (err) {
+        console.error('AudioContext initialization failed:', err);
+        showError('Audio unavailable: ' + (err.message || err));
+      }
     },
 
-    resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
+    resume() {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch((err) =>
+          console.warn('AudioContext resume failed:', err)
+        );
+      }
+    },
 
     setMute(m) {
       this.muted = m;
@@ -239,7 +253,11 @@
       a.g3.gain.setTargetAtTime(0, t0, 0.2);
       const o = this.humOsc, aux = a;
       setTimeout(() => {
-        try { o.stop(); aux.o2.stop(); aux.o3.stop(); aux.lfo.stop(); } catch (e) {}
+        for (const node of [o, aux.o2, aux.o3, aux.lfo]) {
+          try { node.stop(); } catch (e) {
+            if (e.name !== 'InvalidStateError') console.warn('Oscillator stop failed:', e);
+          }
+        }
       }, 600);
       this.humOsc = null; this.humGain = null; this.humAux = null;
     },
@@ -268,7 +286,9 @@
   try {
     const saved = localStorage.getItem('mystic.matrix');
     if (saved !== null) MATRIX.enabled = saved === '1';
-  } catch (_) {}
+  } catch (err) {
+    console.warn('Could not read matrix preference from localStorage:', err);
+  }
 
   function initMatrix() {
     MATRIX.fontSize = W < 720 ? 14 : 18;
@@ -1014,17 +1034,34 @@
       minTrackingConfidence: 0.55
     });
     h.onResults((results) => {
-      mpReady = true;
-      latestResults = results;
+      try {
+        mpReady = true;
+        latestResults = results;
+      } catch (err) {
+        console.error('Error processing hand tracking results:', err);
+      }
     });
     return h;
   }
 
+  let handsSendErrors = 0;
+  const HANDS_ERROR_THRESHOLD = 10;
+
   async function pumpHands() {
     if (!hands) return;
     if (video.readyState >= 2) {
-      try { await hands.send({ image: video }); }
-      catch (e) { console.warn('hands.send error:', e); }
+      try {
+        await hands.send({ image: video });
+        handsSendErrors = 0;
+      } catch (e) {
+        handsSendErrors++;
+        console.warn(`hands.send error (${handsSendErrors}):`, e);
+        if (handsSendErrors === HANDS_ERROR_THRESHOLD) {
+          showError('Hand tracking is experiencing repeated errors. Try reloading.');
+          statusEl.textContent = 'TRACK-ERR';
+        }
+        if (handsSendErrors >= HANDS_ERROR_THRESHOLD * 5) return;
+      }
     }
     requestAnimationFrame(pumpHands);
   }
@@ -1050,7 +1087,9 @@
   }
   matrixBtn.addEventListener('click', () => {
     MATRIX.enabled = !MATRIX.enabled;
-    try { localStorage.setItem('mystic.matrix', MATRIX.enabled ? '1' : '0'); } catch (_) {}
+    try { localStorage.setItem('mystic.matrix', MATRIX.enabled ? '1' : '0'); } catch (err) {
+      console.warn('Could not save matrix preference to localStorage:', err);
+    }
     if (!MATRIX.enabled) clearMatrixCanvas();
     syncMatrixBtn();
   });
@@ -1058,48 +1097,61 @@
 
   fsBtn.addEventListener('click', () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.documentElement.requestFullscreen?.().catch((err) => {
+        console.warn('Fullscreen request denied:', err);
+        showError('Fullscreen unavailable: ' + (err.message || err));
+      });
     } else {
-      document.exitFullscreen?.();
+      document.exitFullscreen?.().catch((err) =>
+        console.warn('Exit fullscreen failed:', err)
+      );
     }
   });
 
   startBtn.addEventListener('click', async () => {
-    audio.init(); audio.resume();
-    startBtn.disabled = true;
     const sbText = startBtn.querySelector('.sb-text');
-    sbText.textContent = 'REQUESTING CAMERA';
+    try {
+      audio.init(); audio.resume();
+      startBtn.disabled = true;
+      sbText.textContent = 'REQUESTING CAMERA';
 
-    const camOk = await startCamera();
-    if (!camOk) {
+      const camOk = await startCamera();
+      if (!camOk) {
+        startBtn.disabled = false;
+        sbText.textContent = 'INITIATE SORCERY';
+        return;
+      }
+
+      sbText.textContent = 'LOADING NEURAL MODEL';
+      hands = initHands();
+      if (!hands) {
+        startBtn.disabled = false;
+        sbText.textContent = 'INITIATE SORCERY';
+        return;
+      }
+
+      // Begin mediapipe pump (model files download lazily on first send)
+      pumpHands();
+
+      // Wait for first results (model + WASM ready) — with safety timeout
+      const t0 = performance.now();
+      while (!mpReady && performance.now() - t0 < 15000) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      sbText.textContent = mpReady ? 'BOUND' : 'READY (MODEL LATE)';
+      // brief beat so the user sees "BOUND" then portal closes
+      await new Promise((r) => setTimeout(r, 350));
+
+      startOverlay.classList.add('hidden');
+      statusEl.textContent = 'ACTIVE';
+    } catch (err) {
+      console.error('Startup failed:', err);
+      showError('Startup error: ' + (err.message || err));
       startBtn.disabled = false;
       sbText.textContent = 'INITIATE SORCERY';
-      return;
+      statusEl.textContent = 'ERROR';
     }
-
-    sbText.textContent = 'LOADING NEURAL MODEL';
-    hands = initHands();
-    if (!hands) {
-      startBtn.disabled = false;
-      sbText.textContent = 'INITIATE SORCERY';
-      return;
-    }
-
-    // Begin mediapipe pump (model files download lazily on first send)
-    pumpHands();
-
-    // Wait for first results (model + WASM ready) — with safety timeout
-    const t0 = performance.now();
-    while (!mpReady && performance.now() - t0 < 15000) {
-      await new Promise((r) => setTimeout(r, 80));
-    }
-
-    sbText.textContent = mpReady ? 'BOUND' : 'READY (MODEL LATE)';
-    // brief beat so the user sees "BOUND" then portal closes
-    await new Promise((r) => setTimeout(r, 350));
-
-    startOverlay.classList.add('hidden');
-    statusEl.textContent = 'ACTIVE';
   });
 
   // Restore audio context on first user interaction (some browsers)
