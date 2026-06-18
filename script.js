@@ -105,6 +105,54 @@
     return T()[role];
   }
 
+  // ---------- CANVAS DRAWING UTILITIES ----------
+  function resetFxState() {
+    fxCtx.globalAlpha = 1;
+    fxCtx.shadowBlur = 0;
+  }
+
+  function setGlowStroke(color, blur, lineWidth) {
+    fxCtx.strokeStyle = color;
+    fxCtx.shadowColor = color;
+    fxCtx.shadowBlur = blur;
+    if (lineWidth !== undefined) fxCtx.lineWidth = lineWidth;
+  }
+
+  function setGlowFill(color, blur) {
+    fxCtx.fillStyle = color;
+    fxCtx.shadowColor = color;
+    fxCtx.shadowBlur = blur;
+  }
+
+  function fillCircle(x, y, r) {
+    fxCtx.beginPath();
+    fxCtx.arc(x, y, r, 0, Math.PI * 2);
+    fxCtx.fill();
+  }
+
+  function strokeCircle(x, y, r) {
+    fxCtx.beginPath();
+    fxCtx.arc(x, y, r, 0, Math.PI * 2);
+    fxCtx.stroke();
+  }
+
+  function strokePolyline(points) {
+    fxCtx.beginPath();
+    fxCtx.moveTo(points[0].x, points[0].y);
+    for (const p of points) fxCtx.lineTo(p.x, p.y);
+    fxCtx.stroke();
+  }
+
+  function drawRadialLines(count, innerR, outerR, rotationOffset) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (rotationOffset || 0);
+      fxCtx.beginPath();
+      fxCtx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+      fxCtx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+      fxCtx.stroke();
+    }
+  }
+
   // Sync CSS theme variables when changing palette
   function setTheme(name) {
     if (!THEMES[name]) return;
@@ -149,25 +197,32 @@
       if (this.master) this.master.gain.value = m ? 0 : 0.45;
     },
 
-    // Sharp magical zap (pinch shockwave)
-    zap() {
-      if (!this.enabled || this.muted) return;
-      const c = this.ctx, t0 = c.currentTime, dur = 0.45;
+    canPlay() { return this.enabled && !this.muted; },
 
-      // Noise burst → high-pass
+    _noiseBurst({ dur, decayExp, filterType, filterFreq, filterQ, peakGain, attackTime }) {
+      const c = this.ctx, t0 = c.currentTime;
       const buf = c.createBuffer(1, c.sampleRate * dur, c.sampleRate);
       const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) {
-        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 1.5);
-      }
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, decayExp);
       const src = c.createBufferSource(); src.buffer = buf;
-      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700;
-      const ng = c.createGain();
-      ng.gain.setValueAtTime(0.0001, t0);
-      ng.gain.exponentialRampToValueAtTime(0.55, t0 + 0.01);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      src.connect(hp).connect(ng).connect(this.master);
+      const filter = c.createBiquadFilter(); filter.type = filterType; filter.frequency.value = filterFreq;
+      if (filterQ !== undefined) filter.Q.value = filterQ;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(peakGain, t0 + attackTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(filter).connect(g).connect(this.master);
       src.start(t0); src.stop(t0 + dur);
+      return { c, t0, dur };
+    },
+
+    // Sharp magical zap (pinch shockwave)
+    zap() {
+      if (!this.canPlay()) return;
+      const { c, t0, dur } = this._noiseBurst({
+        dur: 0.45, decayExp: 1.5, filterType: 'highpass', filterFreq: 700,
+        peakGain: 0.55, attackTime: 0.01
+      });
 
       // Pitched zap sweep
       const osc = c.createOscillator();
@@ -185,7 +240,7 @@
 
     // Soft sparkle (peace gesture / particles)
     sparkle() {
-      if (!this.enabled || this.muted) return;
+      if (!this.canPlay()) return;
       const c = this.ctx, t0 = c.currentTime;
       const freqs = [880, 1320, 1760];
       freqs.forEach((f, i) => {
@@ -203,7 +258,7 @@
 
     // Continuous mystical hum (open palm shield)
     startHum() {
-      if (!this.enabled || this.muted || this.humOsc) return;
+      if (!this.canPlay() || this.humOsc) return;
       const c = this.ctx;
       const o1 = c.createOscillator(); o1.type = 'sine'; o1.frequency.value = 80;
       const o2 = c.createOscillator(); o2.type = 'sine'; o2.frequency.value = 120;
@@ -246,19 +301,11 @@
 
     // Subtle thunder/lightning crackle
     crackle() {
-      if (!this.enabled || this.muted) return;
-      const c = this.ctx, t0 = c.currentTime, dur = 0.18;
-      const buf = c.createBuffer(1, c.sampleRate * dur, c.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2);
-      const src = c.createBufferSource(); src.buffer = buf;
-      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = 0.6;
-      const g = c.createGain();
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      src.connect(bp).connect(g).connect(this.master);
-      src.start(t0); src.stop(t0 + dur);
+      if (!this.canPlay()) return;
+      this._noiseBurst({
+        dur: 0.18, decayExp: 2, filterType: 'bandpass', filterFreq: 1500,
+        filterQ: 0.6, peakGain: 0.18, attackTime: 0.005
+      });
     }
   };
 
@@ -341,15 +388,10 @@
   function drawParticles() {
     for (const p of particles) {
       fxCtx.globalAlpha = Math.max(0, p.life);
-      fxCtx.fillStyle = p.color;
-      fxCtx.shadowBlur = p.glow;
-      fxCtx.shadowColor = p.color;
-      fxCtx.beginPath();
-      fxCtx.arc(p.x, p.y, Math.max(0.3, p.size * p.life), 0, Math.PI * 2);
-      fxCtx.fill();
+      setGlowFill(p.color, p.glow);
+      fillCircle(p.x, p.y, Math.max(0.3, p.size * p.life));
     }
-    fxCtx.globalAlpha = 1;
-    fxCtx.shadowBlur = 0;
+    resetFxState();
   }
 
   // ---------- TRAILS ----------
@@ -371,38 +413,22 @@
       if (arr.length === 0) trails.delete(k);
     }
   }
+  function strokeAllTrails(color, blur, lineWidth, alpha) {
+    setGlowStroke(color, blur, lineWidth);
+    for (const arr of trails.values()) {
+      if (arr.length < 2) continue;
+      fxCtx.beginPath();
+      fxCtx.moveTo(arr[0].x, arr[0].y);
+      for (let i = 1; i < arr.length; i++) fxCtx.lineTo(arr[i].x, arr[i].y);
+      fxCtx.globalAlpha = alpha;
+      fxCtx.stroke();
+    }
+  }
   function drawTrails() {
-    const primary = tColor('primary');
-    const highlight = tColor('highlight');
     fxCtx.lineCap = 'round'; fxCtx.lineJoin = 'round';
-    fxCtx.shadowBlur = 18;
-    fxCtx.shadowColor = primary;
-    fxCtx.strokeStyle = primary;
-    // Pass 1: outer glow polyline per finger (one beginPath per trail = far fewer state changes)
-    for (const arr of trails.values()) {
-      if (arr.length < 2) continue;
-      fxCtx.beginPath();
-      fxCtx.moveTo(arr[0].x, arr[0].y);
-      for (let i = 1; i < arr.length; i++) fxCtx.lineTo(arr[i].x, arr[i].y);
-      fxCtx.lineWidth = 5;
-      fxCtx.globalAlpha = 0.55;
-      fxCtx.stroke();
-    }
-    // Pass 2: bright thin core
-    fxCtx.shadowBlur = 8;
-    fxCtx.shadowColor = highlight;
-    fxCtx.strokeStyle = highlight;
-    for (const arr of trails.values()) {
-      if (arr.length < 2) continue;
-      fxCtx.beginPath();
-      fxCtx.moveTo(arr[0].x, arr[0].y);
-      for (let i = 1; i < arr.length; i++) fxCtx.lineTo(arr[i].x, arr[i].y);
-      fxCtx.lineWidth = 1.6;
-      fxCtx.globalAlpha = 0.9;
-      fxCtx.stroke();
-    }
-    fxCtx.globalAlpha = 1;
-    fxCtx.shadowBlur = 0;
+    strokeAllTrails(tColor('primary'), 18, 5, 0.55);
+    strokeAllTrails(tColor('highlight'), 8, 1.6, 0.9);
+    resetFxState();
   }
 
   // ---------- SHOCKWAVES ----------
@@ -438,21 +464,13 @@
     const highlight = tColor('highlight');
     for (const s of shockwaves) {
       fxCtx.globalAlpha = s.life;
-      fxCtx.shadowBlur = 30;
-      // Outer ring
-      fxCtx.shadowColor = primary;
-      fxCtx.strokeStyle = primary;
-      fxCtx.lineWidth = 4 * s.life;
-      fxCtx.beginPath(); fxCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2); fxCtx.stroke();
-      // Inner ring
-      fxCtx.shadowColor = highlight;
-      fxCtx.strokeStyle = highlight;
-      fxCtx.lineWidth = 2 * s.life;
-      fxCtx.beginPath(); fxCtx.arc(s.x, s.y, s.r * 0.72, 0, Math.PI * 2); fxCtx.stroke();
-      // Core
-      fxCtx.beginPath(); fxCtx.arc(s.x, s.y, s.r * 0.4, 0, Math.PI * 2); fxCtx.stroke();
+      setGlowStroke(primary, 30, 4 * s.life);
+      strokeCircle(s.x, s.y, s.r);
+      setGlowStroke(highlight, 30, 2 * s.life);
+      strokeCircle(s.x, s.y, s.r * 0.72);
+      strokeCircle(s.x, s.y, s.r * 0.4);
     }
-    fxCtx.globalAlpha = 1; fxCtx.shadowBlur = 0;
+    resetFxState();
   }
 
   // ---------- LIGHTNING ----------
@@ -476,46 +494,27 @@
 
     // Outer bloom
     fxCtx.lineCap = 'round'; fxCtx.lineJoin = 'round';
-    fxCtx.strokeStyle = primary;
-    fxCtx.shadowColor = primary;
-    fxCtx.shadowBlur = 30;
-    fxCtx.lineWidth = 9;
+    setGlowStroke(primary, 30, 9);
     fxCtx.globalAlpha = 0.45;
-    fxCtx.beginPath();
-    fxCtx.moveTo(points[0].x, points[0].y);
-    for (const p of points) fxCtx.lineTo(p.x, p.y);
-    fxCtx.stroke();
+    strokePolyline(points);
 
     // Mid layer
-    fxCtx.strokeStyle = accent;
-    fxCtx.shadowColor = accent;
-    fxCtx.lineWidth = 4;
+    setGlowStroke(accent, 30, 4);
     fxCtx.globalAlpha = 0.8;
-    fxCtx.beginPath();
-    fxCtx.moveTo(points[0].x, points[0].y);
-    for (const p of points) fxCtx.lineTo(p.x, p.y);
-    fxCtx.stroke();
+    strokePolyline(points);
 
     // Bright core
-    fxCtx.strokeStyle = highlight;
-    fxCtx.shadowColor = highlight;
-    fxCtx.lineWidth = 1.6;
+    setGlowStroke(highlight, 30, 1.6);
     fxCtx.globalAlpha = 1;
-    fxCtx.beginPath();
-    fxCtx.moveTo(points[0].x, points[0].y);
-    for (const p of points) fxCtx.lineTo(p.x, p.y);
-    fxCtx.stroke();
+    strokePolyline(points);
 
     // Branches
+    setGlowStroke(highlight, 14, 1.4);
     for (let i = 2; i < points.length - 2; i++) {
       if (Math.random() < 0.3) {
         const p = points[i];
         const ang = Math.random() * Math.PI * 2;
         const len = 18 + Math.random() * 36;
-        fxCtx.strokeStyle = highlight;
-        fxCtx.shadowColor = highlight;
-        fxCtx.shadowBlur = 14;
-        fxCtx.lineWidth = 1.4;
         fxCtx.globalAlpha = 0.85;
         fxCtx.beginPath();
         fxCtx.moveTo(p.x, p.y);
@@ -524,14 +523,13 @@
       }
     }
     // Endpoint flares
+    setGlowFill(highlight, 30);
+    fxCtx.globalAlpha = 0.9;
     for (const p of [points[0], points[points.length - 1]]) {
-      const r = 10 + Math.random() * 6;
-      fxCtx.shadowBlur = 30; fxCtx.shadowColor = highlight;
-      fxCtx.fillStyle = highlight; fxCtx.globalAlpha = 0.9;
-      fxCtx.beginPath(); fxCtx.arc(p.x, p.y, r, 0, Math.PI * 2); fxCtx.fill();
+      fillCircle(p.x, p.y, 10 + Math.random() * 6);
     }
 
-    fxCtx.globalAlpha = 1; fxCtx.shadowBlur = 0;
+    resetFxState();
   }
 
   // ---------- DOCTOR-STRANGE SHIELD ----------
@@ -549,10 +547,7 @@
     // Layer 1: outer ring with arc segments (hex-ish)
     fxCtx.rotate(rotation);
     fxCtx.lineCap = 'round';
-    fxCtx.strokeStyle = primary;
-    fxCtx.shadowColor = primary;
-    fxCtx.shadowBlur = 28;
-    fxCtx.lineWidth = 3;
+    setGlowStroke(primary, 28, 3);
     const seg = 12;
     for (let i = 0; i < seg; i++) {
       const a1 = (i / seg) * Math.PI * 2;
@@ -563,22 +558,13 @@
     }
     // tick marks
     fxCtx.lineWidth = 2;
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * Math.PI * 2;
-      const r1 = radius * 1.02, r2 = radius * 1.08;
-      fxCtx.beginPath();
-      fxCtx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
-      fxCtx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
-      fxCtx.stroke();
-    }
+    drawRadialLines(36, radius * 1.02, radius * 1.08, 0);
 
     // Layer 2: runes around at radius * 0.92, counter-rotating
     fxCtx.save();
     fxCtx.rotate(-rotation * 0.5);
     fxCtx.font = `${Math.max(11, radius * 0.09)}px "Space Mono", monospace`;
-    fxCtx.fillStyle = highlight;
-    fxCtx.shadowColor = highlight;
-    fxCtx.shadowBlur = 14;
+    setGlowFill(highlight, 14);
     fxCtx.textAlign = 'center';
     fxCtx.textBaseline = 'middle';
     const N = 24;
@@ -596,30 +582,18 @@
 
     // Layer 3: middle dashed ring (counter-rotating)
     fxCtx.rotate(-rotation * 1.6);
-    fxCtx.strokeStyle = secondary;
-    fxCtx.shadowColor = secondary;
-    fxCtx.shadowBlur = 18;
-    fxCtx.lineWidth = 2;
+    setGlowStroke(secondary, 18, 2);
     fxCtx.setLineDash([10, 8]);
-    fxCtx.beginPath();
-    fxCtx.arc(0, 0, radius * 0.74, 0, Math.PI * 2);
-    fxCtx.stroke();
+    strokeCircle(0, 0, radius * 0.74);
     fxCtx.setLineDash([]);
 
     // Inner ring solid
-    fxCtx.strokeStyle = accent;
-    fxCtx.shadowColor = accent;
-    fxCtx.lineWidth = 1.5;
-    fxCtx.beginPath();
-    fxCtx.arc(0, 0, radius * 0.6, 0, Math.PI * 2);
-    fxCtx.stroke();
+    setGlowStroke(accent, 18, 1.5);
+    strokeCircle(0, 0, radius * 0.6);
 
     // Layer 4: spinning star polygon (the eldritch glyph)
     fxCtx.rotate(rotation * 2.4);
-    fxCtx.strokeStyle = accent;
-    fxCtx.shadowColor = accent;
-    fxCtx.shadowBlur = 18;
-    fxCtx.lineWidth = 1.6;
+    setGlowStroke(accent, 18, 1.6);
     const spikes = 8;
     fxCtx.beginPath();
     for (let i = 0; i <= spikes * 2; i++) {
@@ -633,31 +607,16 @@
 
     // Center pulsing core
     const corePulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
-    fxCtx.fillStyle = highlight;
-    fxCtx.shadowColor = highlight;
-    fxCtx.shadowBlur = 30;
-    fxCtx.beginPath();
-    fxCtx.arc(0, 0, 4 + corePulse * 4, 0, Math.PI * 2);
-    fxCtx.fill();
+    setGlowFill(highlight, 30);
+    fillCircle(0, 0, 4 + corePulse * 4);
 
     // Subtle radial flare lines
-    fxCtx.strokeStyle = primary;
-    fxCtx.shadowColor = primary;
-    fxCtx.shadowBlur = 12;
-    fxCtx.lineWidth = 1;
+    setGlowStroke(primary, 12, 1);
     fxCtx.globalAlpha = alpha * 0.5;
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2 + rotation * 0.5;
-      const r1 = radius * 0.68, r2 = radius * 0.78;
-      fxCtx.beginPath();
-      fxCtx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
-      fxCtx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
-      fxCtx.stroke();
-    }
+    drawRadialLines(24, radius * 0.68, radius * 0.78, rotation * 0.5);
 
     fxCtx.restore();
-    fxCtx.shadowBlur = 0;
-    fxCtx.globalAlpha = 1;
+    resetFxState();
   }
 
   // ---------- HAND SKELETON ----------
@@ -677,14 +636,9 @@
   }
 
   function drawHandSkeleton(landmarks, alpha = 1) {
-    const primary = tColor('primary');
-    const highlight = tColor('highlight');
     fxCtx.globalAlpha = alpha;
     fxCtx.lineCap = 'round'; fxCtx.lineJoin = 'round';
-    fxCtx.strokeStyle = primary;
-    fxCtx.shadowColor = primary;
-    fxCtx.shadowBlur = 14;
-    fxCtx.lineWidth = 2.4;
+    setGlowStroke(tColor('primary'), 14, 2.4);
     for (const [a, b] of HAND_CONNECTIONS) {
       const p1 = lmToScreen(landmarks[a]);
       const p2 = lmToScreen(landmarks[b]);
@@ -693,18 +647,12 @@
       fxCtx.lineTo(p2.x, p2.y);
       fxCtx.stroke();
     }
-    fxCtx.fillStyle = highlight;
-    fxCtx.shadowColor = highlight;
-    fxCtx.shadowBlur = 16;
+    setGlowFill(tColor('highlight'), 16);
     for (let i = 0; i < landmarks.length; i++) {
       const p = lmToScreen(landmarks[i]);
-      const r = FINGER_TIPS.includes(i) ? 4.5 : 2.6;
-      fxCtx.beginPath();
-      fxCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      fxCtx.fill();
+      fillCircle(p.x, p.y, FINGER_TIPS.includes(i) ? 4.5 : 2.6);
     }
-    fxCtx.shadowBlur = 0;
-    fxCtx.globalAlpha = 1;
+    resetFxState();
   }
 
   // ---------- GESTURE DETECTION ----------
